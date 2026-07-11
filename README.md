@@ -57,6 +57,21 @@ Or register a fresh account from the onboarding screen.
 
 ---
 
+## Configuration
+
+Everything runs with zero config locally; these env vars exist for deployment:
+
+| Variable | Where | Default | Purpose |
+|----------|-------|---------|---------|
+| `NEXT_PUBLIC_API_URL` | frontend | `http://localhost:8000` | Backend base URL. The WebSocket URL is derived from it (`https` → `wss`). |
+| `ALLOWED_ORIGIN_REGEX` | backend | `http://localhost:\d+` | CORS origin regex — set to your frontend's domain in production (e.g. `https://your-app\.vercel\.app`). |
+| `SECRET_KEY` | backend | dev value | HMAC signing key for session tokens. Set a real one in production. |
+| `DATABASE_URL` | backend | `sqlite:///./signal_clone.db` | SQLAlchemy connection string. |
+
+**Deployment note:** the frontend is static-host friendly (Vercel: root directory `frontend`, default build). The backend needs a persistent process for WebSockets and SQLite — host it on Render/Railway/Fly (`uvicorn main:app --host 0.0.0.0 --port $PORT`), not on serverless.
+
+---
+
 ## Tech Stack
 
 | Layer      | Technology | Purpose |

@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import os
 import re
 import time
 from datetime import datetime
@@ -14,7 +15,7 @@ from database import Base, SessionLocal, engine, get_db
 from models import Conversation, ConversationMember, Message, User, utcnow
 
 # ponytail: hand-rolled HMAC session token (stdlib), swap for python-jose JWTs if we ever need claims/interop
-SECRET = "dev-secret-change-me"
+SECRET = os.environ.get("SECRET_KEY", "dev-secret-change-me")
 TOKEN_TTL_SECONDS = 7 * 24 * 3600
 OTP_RE = re.compile(r"^\d{6}$")  # ponytail: mock OTP — any 6-digit pin passes; wire real SMS verification later
 
@@ -23,7 +24,8 @@ Base.metadata.create_all(engine)
 app = FastAPI(title="Signal Clone API")
 app.add_middleware(
     CORSMiddleware,
-    allow_origin_regex=r"http://localhost:\d+",  # ponytail: dev-only; pin to the real origin in prod
+    # e.g. ALLOWED_ORIGIN_REGEX="https://your-app\.vercel\.app" in production
+    allow_origin_regex=os.environ.get("ALLOWED_ORIGIN_REGEX", r"http://localhost:\d+"),
     allow_methods=["*"],
     allow_headers=["*"],
 )
