@@ -12,7 +12,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from database import Base, SessionLocal, engine, get_db
-from models import Conversation, ConversationMember, Message, User, utcnow
+from models import Conversation, ConversationMember, Message, MessageReaction, User, utcnow
 
 # ponytail: hand-rolled HMAC session token (stdlib), swap for python-jose JWTs if we ever need claims/interop
 SECRET = os.environ.get("SECRET_KEY", "dev-secret-change-me")
@@ -327,6 +327,22 @@ def remove_member(conversation_id: int, user_id: int, me: User = Depends(get_cur
 
 # --- messages ---
 
+class ReactionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    user_id: int
+    emoji: str
+
+
+class ParentPreviewOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    sender_id: int
+    text_content: str
+    sender: UserOut  # lets the quoted snippet show the author's name
+
+
 class MessageOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -336,6 +352,11 @@ class MessageOut(BaseModel):
     text_content: str
     created_at: datetime
     status: str
+    parent_message_id: int | None
+    attachment_url: str | None
+    attachment_type: str | None
+    parent: ParentPreviewOut | None
+    reactions: list[ReactionOut]
 
 
 def member_ids(db: Session, conversation_id: int) -> list[int]:
@@ -396,11 +417,22 @@ async def ws_send_message(db: Session, sender: User, data: dict):
         return
     recipients = [uid for uid in members if uid != sender.id]
 
+    # optional quoted reply — parent must live in the same conversation
+    parent_id = data.get("parent_message_id")
+    if parent_id is not None:
+        parent = db.get(Message, parent_id)
+        if parent is None or parent.conversation_id != conversation_id:
+            parent_id = None
+
+    attachment_type = data.get("attachment_type")
     msg = Message(
         conversation_id=conversation_id,
         sender_id=sender.id,
         text_content=data["text_content"],
         status="delivered" if any(manager.is_online(uid) for uid in recipients) else "sent",
+        parent_message_id=parent_id,
+        attachment_url=data.get("attachment_url"),
+        attachment_type=attachment_type if attachment_type in ("image", "file") else None,
     )
     db.add(msg)
     db.commit()
@@ -451,10 +483,44 @@ async def ws_read_receipt(db: Session, reader: User, data: dict):
             await manager.send(uid, payload)
 
 
+async def ws_add_reaction(db: Session, sender: User, data: dict):
+    msg = db.get(Message, data["message_id"])
+    if msg is None:
+        return
+    members = member_ids(db, msg.conversation_id)
+    if sender.id not in members:
+        return
+
+    emoji = str(data.get("emoji", ""))[:16]
+    if not emoji:
+        return
+    existing = db.query(MessageReaction).filter_by(message_id=msg.id, user_id=sender.id).first()
+    if existing and existing.emoji == emoji:
+        db.delete(existing)  # same emoji again toggles the reaction off
+    elif existing:
+        existing.emoji = emoji  # unique (message_id, user_id): switching emoji replaces
+    else:
+        db.add(MessageReaction(message_id=msg.id, user_id=sender.id, emoji=emoji))
+    db.commit()
+
+    payload = {
+        "type": "reaction_updated",
+        "conversation_id": msg.conversation_id,
+        "message_id": msg.id,
+        "reactions": [
+            ReactionOut.model_validate(r).model_dump()
+            for r in db.query(MessageReaction).filter_by(message_id=msg.id)
+        ],
+    }
+    for uid in members:
+        await manager.send(uid, payload)
+
+
 WS_HANDLERS = {
     "send_message": ws_send_message,
     "typing_status": ws_typing_status,
     "read_receipt": ws_read_receipt,
+    "add_reaction": ws_add_reaction,
 }
 
 

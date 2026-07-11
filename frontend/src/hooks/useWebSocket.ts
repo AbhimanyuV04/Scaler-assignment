@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { WS_URL } from "@/lib/auth";
 
 export type WsEvent = {
-  type: "new_message" | "typing_status" | "messages_read";
+  type: "new_message" | "typing_status" | "messages_read" | "reaction_updated";
   [key: string]: unknown;
 };
 

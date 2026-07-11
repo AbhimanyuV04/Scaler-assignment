@@ -67,6 +67,25 @@ class Message(Base):
     text_content: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     status: Mapped[str] = mapped_column(String(16), default="sending")
+    parent_message_id: Mapped[int | None] = mapped_column(ForeignKey("messages.id"))  # quoted reply
+    attachment_url: Mapped[str | None] = mapped_column(String(512))
+    attachment_type: Mapped[str | None] = mapped_column(String(16))  # 'image' | 'file'
 
     conversation: Mapped["Conversation"] = relationship(back_populates="messages")
     sender: Mapped["User"] = relationship(back_populates="messages")
+    parent: Mapped["Message | None"] = relationship(remote_side=[id])
+    reactions: Mapped[list["MessageReaction"]] = relationship(
+        back_populates="message", cascade="all, delete-orphan"
+    )
+
+
+class MessageReaction(Base):
+    __tablename__ = "message_reactions"
+    __table_args__ = (UniqueConstraint("message_id", "user_id"),)  # one reaction per user per message
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    message_id: Mapped[int] = mapped_column(ForeignKey("messages.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    emoji: Mapped[str] = mapped_column(String(16))
+
+    message: Mapped["Message"] = relationship(back_populates="reactions")
